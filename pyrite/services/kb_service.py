@@ -2614,8 +2614,8 @@ class KBService:
         operations onto the file's own keys and refuse what today refuses
         (type, managed fields, link shape: ``_resolve_operation``, the one
         place; conflicting spellings); ``apply()`` them to the decoded bytes; stamp
-        ``updated_at`` in the file's own form where the file carries it and
-        something changed; parse the result, validate it once, run the
+        ``updated_at`` in the file's own form on other changes if the file
+        carries it; parse the result, validate it once, run the
         ``before_save`` hooks on it with their return value ignored (decision
         4); build the index row from the result before anything is published
         (a result the index cannot store is refused with nothing written);
@@ -2719,10 +2719,14 @@ class KBService:
             # surface can reach `apply()` another way.
             all_ops: list[Any] = []
             placed: dict[Any, Any] = {}
+            explicit_updated_at = False
             for op in [*_request_operations(updates), *(ops or [])]:
                 resolved = self._resolve_operation(
                     entry, entry_id, kb_config, file_values, op, restrict, merge_spellings
                 )
+                # Count timestamp requests before skipping equal values.
+                if getattr(resolved, "path", ())[:1] == ("updated_at",):
+                    explicit_updated_at = True
                 if isinstance(resolved, Set):
                     if _same_instant_as_file(file_values, resolved.path, resolved.value):
                         continue  # the instant the file holds, in another spelling (decision 3)
@@ -2737,7 +2741,7 @@ class KBService:
                 # The file is this KB's: its parser's words go to a reader of it.
                 new_text, _report = apply(text, all_ops, span, origin=kb_origin(kb_config.name))
                 changed = new_text != text
-                if changed and "updated_at" in file_values and "updated_at" not in updates:
+                if changed and "updated_at" in file_values and not explicit_updated_at:
                     stamp = _updated_at_stamp(
                         file_values["updated_at"], _raw_scalar(split.text, "updated_at")
                     )
