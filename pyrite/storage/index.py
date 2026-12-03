@@ -841,6 +841,7 @@ class IndexManager:
         # Extract body wikilinks as links with relation="wikilink"
         body = entry.body or ""
         scannable_body = _strip_code_regions(body) if body else ""
+        source_address = (entry.id, kb_name)
         # Every link the file writes is kept, whatever else links to the same
         # target: the backend's sync key (`_link_rows`) makes one row of two
         # links only when they are one link, the same target, KB, relation
@@ -854,6 +855,7 @@ class IndexManager:
                     # transclusion, extracted below, not a second link.
                     continue
                 kb_prefix = match.group(1)  # Optional kb: prefix
+                target_kb = self._link_kb(kb_prefix, kb_name)
                 target = match.group(2).strip()
                 heading = match.group(3)
                 block_id = match.group(4)
@@ -862,11 +864,15 @@ class IndexManager:
                     note = f"#{heading}"
                 elif block_id:
                     note = f"^{block_id}"
-                if target and _is_valid_link_target(target) and target != entry.id:
+                if (
+                    target
+                    and _is_valid_link_target(target)
+                    and (target, target_kb) != source_address
+                ):
                     data["links"].append(
                         {
                             "target": target,
-                            "kb": self._link_kb(kb_prefix, kb_name),
+                            "kb": target_kb,
                             "prefix": kb_prefix or None,
                             "relation": "wikilink",
                             "note": note,
@@ -914,7 +920,7 @@ class IndexManager:
                     ref_kb = self._link_kb(ref_prefix, kb_name)
                 else:
                     ref_kb, ref_id = kb_name, ref_str
-                if ref_id and ref_id != entry.id:
+                if ref_id and (ref_id, ref_kb) != source_address:
                     data["links"].append(
                         {
                             "target": ref_id,
@@ -929,6 +935,7 @@ class IndexManager:
         if scannable_body:
             for match in _TRANSCLUSION_RE.finditer(scannable_body):
                 kb_prefix = match.group(1)
+                target_kb = self._link_kb(kb_prefix, kb_name)
                 target = match.group(2).strip()
                 heading = match.group(3)
                 block_id = match.group(4)
@@ -937,11 +944,15 @@ class IndexManager:
                     note = f"#{heading}"
                 elif block_id:
                     note = f"^{block_id}"
-                if target and _is_valid_link_target(target) and target != entry.id:
+                if (
+                    target
+                    and _is_valid_link_target(target)
+                    and (target, target_kb) != source_address
+                ):
                     data["links"].append(
                         {
                             "target": target,
-                            "kb": self._link_kb(kb_prefix, kb_name),
+                            "kb": target_kb,
                             "prefix": kb_prefix or None,
                             "relation": "transclusion",
                             "note": note,

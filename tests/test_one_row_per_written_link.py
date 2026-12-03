@@ -514,6 +514,49 @@ def shortname_kbs(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("relation", "body", "frontmatter"),
+    [
+        ("wikilink", "[[{target}]]", ""),
+        ("references", "", 'references: ["{target}"]\n'),
+        ("transclusion", "![[{target}]]", ""),
+    ],
+)
+@pytest.mark.parametrize(
+    ("prefix", "cross_kb"),
+    [
+        ("ops", True),
+        pytest.param(
+            "", False, marks=pytest.mark.control(reason="unqualified self-links are skipped")
+        ),
+        pytest.param(
+            "dev-kb", False, marks=pytest.mark.control(reason="qualified self-links are skipped")
+        ),
+        pytest.param(
+            "dev", False, marks=pytest.mark.control(reason="shortname self-links are skipped")
+        ),
+    ],
+)
+def test_index_link_to_same_id_in_another_kb(
+    shortname_kbs, relation, body, frontmatter, prefix, cross_kb
+):
+    config, root = shortname_kbs
+    target = f"{prefix}:x" if prefix else "x"
+    _write(
+        root / "dev" / "x.md",
+        "x",
+        body=body.format(target=target),
+        frontmatter=frontmatter.format(target=target),
+    )
+
+    db = PyriteDB(config.settings.index_path)
+    try:
+        _sync(config, db)
+        assert _rows(db, "x") == ([("x", "ops-kb", relation, "ops")] if cross_kb else [])
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
     "written",
     [
         "ops",
