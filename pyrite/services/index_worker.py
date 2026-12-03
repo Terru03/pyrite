@@ -37,25 +37,24 @@ class IndexWorker:
         # THREADS, not the main thread -- callers must handle cross-thread
         # concerns (e.g. asyncio bridge).
         self.on_progress: Callable[[str, int, int, str | None], None] | None = None
-        # Tracks every spawned thread so wait_for_idle() (test fixtures,
-        # or any caller needing a sync point before tearing down the
-        # directory a job might still be writing to) can join them all —
-        # threads were previously fire-and-forget with no join mechanism
-        # anywhere, a full-suite-only flaky-test root cause (a background
-        # sync thread outliving its test's tmpdir fixture teardown).
+        # Keep jobs joinable before callers tear down files they use.
         self._threads: list[threading.Thread] = []
         self._ensure_table()
 
     def wait_for_idle(self, timeout: float = 10.0) -> None:
-        """Block until every spawned thread has finished (or timeout).
-
-        Safe to call with no active jobs (no-op). Threads that already
-        finished are skipped without blocking.
-        """
+        """Wait for current jobs, with a timeout per thread."""
         with self._lock:
             threads = list(self._threads)
         for thread in threads:
             thread.join(timeout=timeout)
+        with self._lock:
+            self._threads = [thread for thread in self._threads if thread.is_alive()]
+
+    def _start_thread(self, thread: threading.Thread) -> None:
+        """Start and track a job with the lock held."""
+        self._threads = [running for running in self._threads if running.is_alive()]
+        thread.start()
+        self._threads.append(thread)
 
     def _ensure_table(self):
         """Create the index_job table if it doesn't exist."""
@@ -102,10 +101,9 @@ class IndexWorker:
                 )
                 self.db._raw_conn.commit()
 
-        thread = threading.Thread(target=self._run_sync, args=(job_id, kb_name), daemon=True)
-        with self._lock:
-            self._threads.append(thread)
-        thread.start()
+            self._start_thread(
+                threading.Thread(target=self._run_sync, args=(job_id, kb_name), daemon=True)
+            )
         return job_id
 
     def submit_rebuild(self, kb_name: str) -> str:
@@ -127,10 +125,9 @@ class IndexWorker:
                 )
                 self.db._raw_conn.commit()
 
-        thread = threading.Thread(target=self._run_rebuild, args=(job_id, kb_name), daemon=True)
-        with self._lock:
-            self._threads.append(thread)
-        thread.start()
+            self._start_thread(
+                threading.Thread(target=self._run_rebuild, args=(job_id, kb_name), daemon=True)
+            )
         return job_id
 
     def get_job(self, job_id: str) -> dict | None:

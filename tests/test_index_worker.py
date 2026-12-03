@@ -156,6 +156,38 @@ class TestThreadCleanup:
             f"returns; got status={job['status']!r}"
         )
 
+    @pytest.mark.parametrize("method", ["submit_sync", "submit_rebuild"])
+    def test_submit_drops_finished_threads(self, worker, sample_events, method):
+        submit = getattr(worker, method)
+        finished = []
+        for _ in range(3):
+            job_id = submit("test-events")
+            thread = worker._threads[-1]
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+            assert worker.get_job(job_id)["status"] == "completed"
+            finished.append(thread)
+
+        job_id = submit("test-events")
+        assert all(thread not in worker._threads for thread in finished)
+        worker.wait_for_idle(timeout=5)
+        assert worker.get_job(job_id)["status"] == "completed"
+
+    def test_wait_for_idle_keeps_live_threads_after_a_timeout(self, worker, gated_sync):
+        entered, gate, _ = gated_sync
+        job_id = worker.submit_sync("test-events")
+        try:
+            assert entered.wait(timeout=5)
+            worker.wait_for_idle(timeout=0)
+            (thread,) = worker._threads
+            assert thread.is_alive()
+        finally:
+            gate.set()
+
+        worker.wait_for_idle(timeout=5)
+        assert worker.get_job(job_id)["status"] == "completed"
+        assert worker._threads == []
+
 
 class TestConcurrency:
     """Duplicate job prevention."""
