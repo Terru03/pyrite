@@ -498,6 +498,23 @@ def test_mcp_task_status_reads_priority_as_list_tasks_does(tmp_path):
     assert out["priority"] == listed == 7
 
 
+@pytest.mark.parametrize(("stored_priority", "expected"), [("8", 8), ("high", 7)])
+def test_task_subtree_reads_child_priority(tmp_path, stored_priority, expected):
+    config, _ = _build(tmp_path, {"root": ("open", ""), "child": ("open", "root")})
+    db = PyriteDB(config.settings.index_path)
+    try:
+        db._raw_conn.execute(
+            "UPDATE entry SET priority = ?, importance = 2 WHERE id = 'child'",
+            (stored_priority,),
+        )
+        db._raw_conn.commit()
+    finally:
+        db.close()
+
+    assert _subtree_mcp(config, "child")["priority"] == expected
+    assert _subtree_service(config, "child")["priority"] == expected
+
+
 # -- #1683: a cancelled child does not count toward completion --------------
 #
 # Maintainer decision on #1683 (2026-11-17, option A; ADR-0045 decision 7 as
